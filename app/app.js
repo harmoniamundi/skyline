@@ -5,7 +5,7 @@ const $ = s => document.querySelector(s);
 const cv = $('#trace'), ctx = cv.getContext('2d');
 
 /* ================= Réglages ================= */
-const DEF = { instr:'Bb', notation:'fr', acc:'mixte', a4:440, gate:-55, hold:true, smooth:true, grid:false, rail:true, lead:15, tune:true, tol:5, scale:'', tonic:'c', muteMic:true, gridW:1, traceW:3, vibAmp:3, vibDur:0.7, degOn:{ d1:true }, adjust:{}, colors:{},
+const DEF = { instr:'Bb', notation:'fr', acc:'mixte', a4:440, gate:-55, hold:true, smooth:true, grid:false, rail:true, lead:15, tune:true, tol:5, inertia:0.35, scale:'', tonic:'c', muteMic:true, gridW:1, traceW:3, vibAmp:3, vibDur:0.7, degOn:{ d1:true }, adjust:{}, colors:{},
               ranges:{ C:[48,84], Bb:[52,86], Eb:[56,92] },
               expFormat:'wide', expTheme:'dark', expGrid:true, expLabels:true };
 let S = Object.assign({}, DEF);
@@ -492,6 +492,22 @@ function roundRect(g, x, y, w, h, r) {
 
 const plotBox = () => { const top = H * 0.1, bot = H - 74; return { top, bot, ph: bot - top }; };
 
+/* Aiguille : une masse freinée (amortissement critique), qui rejoint la hauteur sans trembler ni dépasser.
+   S.inertia = temps (s) pour faire 90 % du chemin. */
+let shownNote = null, needleV = 0, needleT = 0, needleWm = NaN, needleN = null;
+// près du quart de ton, garde la note affichée jusqu'à 55 cents pour ne pas osciller entre deux noms
+const heldNote = wm => (shownNote === null || Math.abs(wm - shownNote) > 0.55) ? (shownNote = Math.round(wm)) : shownNote;
+function moveNeedle(voiced, wm, note, cents) {
+  const now = performance.now(), dt = Math.min(0.1, (now - needleT) / 1000); needleT = now;
+  if (!voiced) { needleV = 0; needleWm = NaN; return; }          // silence : l'aiguille reste où elle est
+  // la hauteur a glissé vers la note voisine : même hauteur, donc l'aiguille passe de l'autre côté du cadran
+  if (needleN !== null && note !== needleN && Math.abs(wm - needleWm) < 0.6) needleC -= (note - needleN) * 100;
+  needleWm = wm; needleN = note;
+  const w = 3.9 / S.inertia, x = needleC - cents, k = needleV + w * x, e = Math.exp(-w * dt);
+  needleC = cents + (x + k * dt) * e;
+  needleV = (needleV - w * k * dt) * e;
+}
+
 /* Justesse : 0 = loin de la note, 1 = juste (couleur pleine) */
 const TUNE_FAR = 45;                            // la couleur commence à apparaître sous 45 cents d'écart
 let tuneAmt = 0, inTune = false, tuneNote = null;
@@ -562,8 +578,8 @@ function render() {
   const voiced = curM === curM;
   const wm = (voiced ? curM : lastM) + tr();
   let note = null, cents = 0;
-  if (wm === wm) { note = Math.round(wm); cents = (wm - note) * 100; }
-  if (voiced) needleC += (cents - needleC) * 0.35;
+  if (wm === wm) { note = heldNote(wm); cents = (wm - note) * 100; }
+  moveNeedle(voiced, wm, note, cents);
   alphaNote += ((voiced ? 1 : 0) - alphaNote) * 0.15;
   updateTune(voiced, note, cents);
   if (colorsOpen() && !voiced && !recording) {                     // aperçu animé pendant le choix des couleurs
@@ -1031,7 +1047,7 @@ function showVib() {
   if (scale) for (let n = scale.tonic.pc; n <= 130; n += 12) strings.set(n, { at: performance.now(), p: 0.3 });
 }
 // épaisseurs des traits et vibration des cordes
-const showWidths = [['#setGridW', 'gridW', ' px'], ['#setTraceW', 'traceW', ' px'], ['#setVibAmp', 'vibAmp', ' px'], ['#setVibDur', 'vibDur', ' s']].map(([id, k, unit]) => {
+const showWidths = [['#setGridW', 'gridW', ' px'], ['#setTraceW', 'traceW', ' px'], ['#setVibAmp', 'vibAmp', ' px'], ['#setVibDur', 'vibDur', ' s'], ['#setInertia', 'inertia', ' s']].map(([id, k, unit]) => {
   const show = init => { if (init) $(id).value = S[k]; $(id + 'Val').textContent = String(S[k]).replace('.', ',') + unit; };
   $(id).oninput = e => { S[k] = +e.target.value; show(); save(); if (k.startsWith('vib')) showVib(); };
   return show;
@@ -1192,7 +1208,7 @@ function resetSession() {                      // efface le tracé ; les réglag
   if (N && !confirm('Remettre la séance à zéro ? Tout le tracé sera effacé.')) return false;
   N = 0; recT = 0; sel = null; selMode = false; follow = true; viewEnd = 0; span = 10;
   curM = lastM = stable = NaN; cand.length = 0; silence = 0;
-  needleC = 0; alphaNote = 0; tuneAmt = 0; inTune = false; tuneNote = null;
+  needleC = 0; needleV = 0; needleN = null; shownNote = null; alphaNote = 0; tuneAmt = 0; inTune = false; tuneNote = null;
   $('#expTitle').value = '';
   toast('Séance remise à zéro');
   return true;
@@ -1406,7 +1422,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 
 // accès de test (vérifications automatisées)
 window.__trace = { push, get N() { return N; }, set recT(v) { recT = v; }, get recT() { return recT; },
-  set span(v) { span = v; }, get span() { return span; }, set cur(v) { curM = v; if (v === v) lastM = v; }, get tune() { return tuneAmt; }, get voices() { return voices.map(v => [v.n, +(v.t0 - voices[0].t0).toFixed(2), +v.src.playbackRate.value.toFixed(4)]); },
+  set span(v) { span = v; }, get span() { return span; }, set cur(v) { curM = v; if (v === v) lastM = v; }, get tune() { return tuneAmt; }, get needle() { return needleC; }, get shown() { return shownNote; }, get voices() { return voices.map(v => [v.n, +(v.t0 - voices[0].t0).toFixed(2), +v.src.playbackRate.value.toFixed(4)]); },
   get playing() { return playing; }, get follow() { return follow; }, vScale, guitarNow, strings, tap(f) { f(pctx, gOut); }, viewRange, setSel(a, b) { sel = { a, b }; }, renderMap, S, setFollow(v) { follow = v; viewEnd = recT; } };
 
 if (scale) setTimeout(loadGuitar, 300);
