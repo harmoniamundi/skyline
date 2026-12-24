@@ -134,6 +134,17 @@ body.side-open .side{transform:none;visibility:visible;transition:transform .2s 
 .vs-h.drag span,.vs-h:focus-visible span{background:var(--on);color:var(--onTxt);border-color:var(--on)}
 .vscale.drag .vs-bar{cursor:grabbing}
 
+/* iOS 26 et suivants, appli sur l'écran d'accueil : le système floute le haut de la page, sauf si une bande
+   fixe, opaque, pleine largeur et de plus de 10 px touche le bord. Elle donne aussi sa couleur à la barre d'état. */
+#topEdge{display:none}
+@supports (-webkit-touch-callout:none){
+  @media (display-mode:standalone){
+    #topEdge{display:block;position:fixed;top:0;left:0;right:0;height:11px;background-color:var(--bg);z-index:30}
+    .top{padding-top:calc(env(safe-area-inset-top) + 13px)}
+    .side{padding-top:calc(env(safe-area-inset-top) + 16px)}
+  }
+}
+
 /* ---------- bas ---------- */
 .bar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 14px);
   display:flex;align-items:center;gap:5px;padding:0;max-width:calc(100% - 16px);flex-wrap:nowrap}

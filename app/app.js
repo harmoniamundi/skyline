@@ -579,7 +579,7 @@ function render() {
   } else if (!listening || !recording) { roCents.textContent = '–'; roHz.textContent = '–'; }
 
   // repère temps quand on n'est pas en direct
-  if (!follow) {
+  if (!follow && recT > 0) {
     ctx.fillStyle = alphaCol(COL.bub, .55);
     const txt = fmtTime(t0) + ' → ' + fmtTime(t1);
     ctx.font = '12px -apple-system,Helvetica,Arial,sans-serif';
