@@ -690,6 +690,36 @@ function fmtSpan(s) {
   return r ? `${m} min ${String(r).padStart(2, '0')}` : `${m} min`;
 }
 
+/* ================= Page immobile (iPad, iPhone) =================
+   Touchers rapprochés, pincement ou clavier qui se referme : iOS peut décaler ou zoomer la page entière. */
+{
+  const noPassive = { passive: false };
+  // sur le tracé et l'échelle, l'appli gère tous les gestes elle-même (les « pointer events » arrivent quand même)
+  for (const el of [cv, $('#vscale')]) el.addEventListener('touchstart', e => { if (e.cancelable) e.preventDefault(); }, noPassive);
+  // ailleurs : laisser défiler seulement ce qui en a besoin
+  document.addEventListener('touchmove', e => {
+    if (e.target.type === 'range') return;
+    let el = e.target.nodeType === 1 ? e.target : e.target.parentElement;
+    while (el && el !== document.body) {
+      if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) { if (e.touches.length === 1) return; break; }
+      el = el.parentElement;
+    }
+    if (e.cancelable) e.preventDefault();
+  }, noPassive);
+  for (const t of ['gesturestart', 'gesturechange', 'dblclick']) document.addEventListener(t, e => e.preventDefault(), noPassive);
+  // si la page a quand même bougé, la remettre en place (sauf pendant la saisie au clavier)
+  const typing = () => { const a = document.activeElement; return a && a.tagName === 'INPUT' && /search|text|number/.test(a.type); };
+  const home = () => {
+    if (typing()) return;
+    if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+    for (const el of [document.documentElement, document.body, appEl]) if (el.scrollTop || el.scrollLeft) el.scrollTop = el.scrollLeft = 0;
+  };
+  document.addEventListener('scroll', home, true);
+  document.addEventListener('focusout', () => { setTimeout(home, 50); setTimeout(home, 400); });
+  for (const t of ['resize', 'orientationchange', 'pageshow']) window.addEventListener(t, () => setTimeout(home, 100));
+  if (window.visualViewport) visualViewport.addEventListener('scroll', home);
+}
+
 /* ================= Boucle ================= */
 const roCents = $('#roCents'), roHz = $('#roHz'), zoomLbl = $('#zoomLbl');
 let lastNow = performance.now(), lastAn = 0;
