@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Skyline</title>
+<meta name="theme-color" content="#2b2b2b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Skyline">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="app/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="app/icon-180.png">
+<link rel="stylesheet" href="app/style.css">
+</head>
+<body>
+<aside id="side" class="side" aria-label="Réglages" inert>
+  <div class="side-head"><h2>Réglages</h2><button type="button" id="btnSideClose" title="Replier le panneau" aria-label="Replier le panneau">‹</button></div>
+  <details open>
+    <summary>Notes</summary>
+    <label class="row">Noms des notes
+      <select id="setNotation"><option value="fr">Do Ré Mi</option><option value="en">C D E</option></select>
+    </label>
+    <label class="row">Altérations
+      <select id="setAcc"><option value="mixte">Usuelles (Si♭, Fa♯…)</option><option value="flat">Bémols</option><option value="sharp">Dièses</option></select>
+    </label>
+    <label class="row">La de référence
+      <span><input id="setA4" type="number" min="400" max="480" step="0.5"> Hz</span>
+    </label>
+    <label class="chk"><input id="setTune" type="checkbox"> Colorer le nom de la note à l'approche de la note juste</label>
+    <label class="row">Note juste à <span>± <input id="setTol" type="number" min="1" max="30" step="1"> cents</span></label>
+  </details>
+  <details open>
+    <summary>Lignes et tracé</summary>
+    <label class="row col">Épaisseur des lignes de notes <span id="setGridWVal"></span>
+      <input id="setGridW" type="range" min="0.5" max="8" step="0.5">
+    </label>
+    <label class="row col">Épaisseur de la ligne du tracé <span id="setTraceWVal"></span>
+      <input id="setTraceW" type="range" min="1" max="12" step="0.5">
+    </label>
+    <label class="row col">Vibration des cordes : amplitude <span id="setVibAmpVal"></span>
+      <input id="setVibAmp" type="range" min="0" max="15" step="0.5">
+    </label>
+    <label class="row col">Vibration des cordes : durée <span id="setVibDurVal"></span>
+      <input id="setVibDur" type="range" min="0.1" max="4" step="0.1">
+    </label>
+    <label class="row col">Départ du tracé <span id="setLeadVal"></span>
+      <input id="setLead" type="range" min="0" max="50" step="1">
+    </label>
+    <label class="chk"><input id="setHold" type="checkbox"> Tenir la hauteur pendant les silences</label>
+    <label class="chk"><input id="setSmooth" type="checkbox"> Supprimer les pics parasites (attaques, chutes, erreurs d'octave)</label>
+  </details>
+  <details>
+    <summary>Échelle verticale</summary>
+    <span class="note">Instrument en <span id="rangeInstr"></span></span>
+    <label class="row">Note la plus grave <select id="setLo"></select></label>
+    <label class="row">Note la plus aiguë <select id="setHi"></select></label>
+    <div class="btns"><button type="button" id="btnFit">Ajuster à la séance</button><button type="button" id="btnRangeDef">Par défaut</button></div>
+    <label class="chk"><input id="setRail" type="checkbox"> Curseurs d'échelle à l'écran</label>
+    <span class="note">Raccourci : ⌘ + molette sur le tracé</span>
+  </details>
+  <details>
+    <summary>Micro et guitare</summary>
+    <label class="row col">Seuil de sensibilité <span id="setGateVal"></span>
+      <input id="setGate" type="range" min="-80" max="-20" step="1">
+      <span class="meter"><span id="meterBar"></span><span id="meterGate"></span></span>
+    </label>
+    <label class="chk"><input id="setMute" type="checkbox"> Ne pas tracer la guitare de l'appli (micro ignoré pendant qu'elle joue)</label>
+    <span class="note">Sons de guitare : quartertone (Freesound), via tonejs-instruments, licence CC BY 3.0</span>
+  </details>
+  <details id="secColors" class="fixed-colors">
+    <summary>Couleurs</summary>
+    <details class="sub"><summary>Ajustements d'ensemble</summary><div id="adjList"></div>
+      <div class="btns"><button type="button" id="btnAdjDef">Annuler les ajustements</button></div>
+    </details>
+    <div id="colorList"></div>
+    <div class="btns"><button type="button" id="btnColorsDef">Tout par défaut</button></div>
+  </details>
+  <details>
+    <summary>Séance</summary>
+    <div class="btns">
+      <button type="button" id="btnOpen">Ouvrir une séance…</button>
+      <button type="button" id="btnClear" class="danger">Effacer la séance</button>
+    </div>
+  </details>
+</aside>
+
+<div id="app">
+<canvas id="trace"></canvas>
+
+<header class="top">
+  <button id="btnSettings" class="icon" title="Afficher ou replier le panneau de réglages" aria-label="Panneau de réglages" aria-controls="side" aria-expanded="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M9.5 4.5v15"/><path d="M5.6 8.2h1.6M5.6 11.2h1.6M5.6 14.2h1.6" stroke-linecap="round" stroke-width="1.5"/></svg>
+  </button>
+  <div class="readouts">
+    <div class="ro"><span class="lbl">Cents</span><span id="roCents" class="val">—</span></div>
+    <div class="ro"><span class="lbl">Hz</span><span id="roHz" class="val">—</span></div>
+  </div>
+  <div class="scale-box">
+    <button id="btnLines" class="scale-play lines" title="Lignes de notes" aria-label="Lignes de notes" aria-pressed="false">
+      <svg viewBox="0 0 24 24"><path d="M3 5.5h18M3 9.8h18M3 14.2h18M3 18.5h18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+    </button>
+    <button id="btnScale" class="scale-pill" title="Choisir une gamme ou un mode"></button>
+    <button id="btnDeg" class="scale-play" title="Couleurs des degrés" aria-label="Couleurs des degrés" aria-expanded="false" aria-controls="degPop" hidden>
+      <svg viewBox="0 0 24 24"><g fill="none" stroke-width="2.6" stroke-linecap="round"><path d="M4 18.5h16" stroke="var(--d1)"/><path d="M4 12h16" stroke="var(--d3)"/><path d="M4 5.5h16" stroke="var(--d5)"/></g></svg>
+    </button>
+    <button id="btnPlay" class="scale-play" title="Écouter la gamme (guitare)" aria-label="Écouter la gamme" hidden>
+      <svg viewBox="0 0 24 24"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-stop" d="M7 7h10v10H7z"/></svg>
+    </button>
+  </div>
+  <div class="instr" role="group" aria-label="Instrument">
+    <button data-instr="C" title="Instrument en Ut">Ut</button>
+    <button data-instr="Bb" title="Instrument en Si♭">Si♭</button>
+    <button data-instr="Eb" title="Instrument en Mi♭">Mi♭</button>
+  </div>
+</header>
+<div id="degPop" class="deg-pop" role="dialog" aria-label="Couleurs des degrés" hidden>
+  <div class="deg-head"><strong>Degrés en couleur</strong><button type="button" id="btnDegClose" title="Fermer" aria-label="Fermer">×</button></div>
+  <div id="degList"></div>
+  <div class="btns"><button type="button" id="btnDegAll">Tous</button><button type="button" id="btnDegTonic">Tonique seule</button></div>
+</div>
+
+<div id="vscale" class="vscale" role="group" aria-label="Échelle de hauteur">
+  <div class="vs-track"></div>
+  <div id="vsBar" class="vs-bar" title="Glisser pour décaler l'échelle vers le grave ou l'aigu"></div>
+  <div id="vsHi" class="vs-h hi" role="slider" tabindex="0" aria-orientation="vertical" aria-label="Note la plus aiguë" title="Note la plus aiguë : glisser pour ajuster"><span></span></div>
+  <div id="vsLo" class="vs-h lo" role="slider" tabindex="0" aria-orientation="vertical" aria-label="Note la plus grave" title="Note la plus grave : glisser pour ajuster"><span></span></div>
+</div>
+
+<div id="hint" class="hint">Touchez <b>le micro</b> pour commencer</div>
+
+<nav class="bar">
+  <button id="btnRec" class="tb" title="Écouter / pause (espace)" aria-label="Écouter">
+    <svg class="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <svg class="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+  </button>
+  <span class="sep"></span>
+  <button id="btnZoomOut" class="tb" title="Dézoomer (−)" aria-label="Dézoomer">
+    <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 10h6M15 15l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+  <span id="zoomLbl" class="zl">10 s</span>
+  <button id="btnZoomIn" class="tb" title="Zoomer (+)" aria-label="Zoomer">
+    <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 10h6M10 7v6M15 15l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+  <button id="btnAll" class="tb" title="Voir toute la séance (A)" aria-label="Toute la séance">
+    <svg viewBox="0 0 24 24"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+  <button id="btnLive" class="tb txt" title="Revenir au direct">Direct</button>
+  <span class="sep"></span>
+  <button id="btnSel" class="tb" title="Sélectionner un passage (S)" aria-label="Sélection">
+    <svg viewBox="0 0 24 24"><path d="M5 4v16M19 4v16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="7" y="7" width="10" height="10" opacity=".55"/></svg>
+  </button>
+  <button id="btnExport" class="tb" title="Exporter une carte" aria-label="Exporter">
+    <svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 14v6h14v-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+  <button id="btnReset" class="tb" title="Remettre la séance à zéro" aria-label="Remettre la séance à zéro">
+    <svg viewBox="0 0 24 24"><path d="M5 5v5h5M5.6 10a7.5 7.5 0 1 1-.9 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+</nav>
+<div id="toast" class="toast"></div>
+</div>
+
+<dialog id="dlgScale">
+  <form method="dialog">
+    <h2>Gamme / mode</h2>
+    <label class="row">Tonique <select id="setTonic"></select></label>
+    <input id="scaleSearch" type="search" placeholder="Rechercher une gamme…" aria-label="Rechercher une gamme" aria-controls="scaleList" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+    <div id="scaleList" class="scale-list" role="listbox" aria-label="Gammes et modes" tabindex="-1"></div>
+    <div id="scaleNotes" class="scale-notes"></div>
+    <span class="note">Notes écrites pour l'instrument en <span id="scaleInstr"></span>. Clic sur une ligne : joue la note ; glisser de haut en bas ou de bas en haut : harpe.</span>
+    <div class="btns end"><button type="button" id="btnNoScale">Aucune gamme</button><button value="close" class="primary">Fermer</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlgExport">
+  <form method="dialog">
+    <h2>Exporter une carte</h2>
+    <fieldset>
+      <legend>Passage</legend>
+      <label class="chk"><input type="radio" name="scope" value="sel" id="scopeSel"> Sélection <small id="selInfo"></small></label>
+      <label class="chk"><input type="radio" name="scope" value="view"> Vue actuelle</label>
+      <label class="chk"><input type="radio" name="scope" value="all"> Toute la séance</label>
+    </fieldset>
+    <label class="row">Titre <input id="expTitle" type="text" placeholder="Séquence"></label>
+    <label class="row">Format
+      <select id="expFormat">
+        <option value="wide">Écran large (3000 × 1200)</option>
+        <option value="a4">A4 paysage (3508 × 2480)</option>
+        <option value="long">Bande longue (selon la durée)</option>
+      </select>
+    </label>
+    <label class="row">Fond
+      <select id="expTheme"><option value="dark">Couleurs de l'écran</option><option value="light">Clair (pour imprimer)</option></select>
+    </label>
+    <label class="chk"><input id="expGrid" type="checkbox" checked> Lignes et noms des notes</label>
+    <label class="chk"><input id="expLabels" type="checkbox" checked> Nom de chaque note tenue sur le tracé (+ écart moyen en cents)</label>
+    <div class="btns end">
+      <button type="button" id="btnSaveJson">Séance (.json)</button>
+      <button value="cancel">Annuler</button>
+      <button type="button" id="btnDoExport" class="primary">Image PNG</button>
+    </div>
+  </form>
+</dialog>
+
+<input type="file" id="fileOpen" accept=".json,application/json" hidden>
+<script src="app/gammes.js"></script>
+<script src="app/guitare.js"></script>
+<script src="app/app.js"></script>
+</body>
+</html>
