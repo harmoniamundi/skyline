@@ -238,6 +238,7 @@ function filt(m) {
 }
 
 /* ================= Guitare nylon (échantillons : guitare.js) ================= */
+const OUT_GAIN = 0.7;                         // marge pour que les accords ne saturent pas
 let pctx = null, gOut = null, gBufs = null, gReady = null;
 const voices = [];                             // notes de guitare en cours : { n, t0, t1, src, g }
 let playing = false;                           // lecture de la gamme entière
@@ -249,17 +250,28 @@ async function loadGuitar() {
     const bin = atob(b64), u8 = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     const buf = await new Promise((ok, ko) => off.decodeAudioData(u8.buffer, ok, ko));
-    return { pitch: midi + cents / 100, vol, buf };
+    // début réel du son : selon le navigateur, le décodage mp3 laisse un silence de quelques dizaines de ms
+    const d = buf.getChannelData(0), n = Math.min(d.length, buf.sampleRate * 0.3);
+    let peak = 0, on = 0;
+    for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
+    while (on < n && Math.abs(d[on]) < peak * 0.05) on++;
+    return { pitch: midi + cents / 100, vol, buf, skip: Math.max(0, on / buf.sampleRate - 0.001) };
   }));
   gBufs.then(b => { gReady = b; }, () => { gBufs = null; });
 }
 function wakeAudio() {                          // crée ou réveille la sortie son ; renvoie une promesse si elle dormait
   if (!pctx) {
     if (!listening) try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
-    pctx = new (window.AudioContext || window.webkitAudioContext)();
-    gOut = pctx.createDynamicsCompressor(); gOut.threshold.value = -14; gOut.ratio.value = 8; gOut.attack.value = 0.002; gOut.release.value = 0.15;
-    const out = pctx.createGain(); out.gain.value = 0.8;      // marge contre la saturation des grands glissandos
-    gOut.connect(out).connect(pctx.destination);
+    pctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    // écrêtage doux sans retard (un compresseur ajouterait environ 6 ms) : linéaire, puis arrondi près du maximum
+    gOut = pctx.createGain(); gOut.gain.value = OUT_GAIN;
+    const lim = pctx.createWaveShaper(), curve = new Float32Array(4097), knee = 0.55;
+    for (let i = 0; i <= 4096; i++) {
+      const x = (i / 2048 - 1) * 4, a = Math.abs(x);        // entrée de -4 à 4
+      curve[i] = Math.sign(x) * (a < knee ? a : knee + (0.97 - knee) * Math.tanh((a - knee) / (0.97 - knee)));
+    }
+    const pre = pctx.createGain(); pre.gain.value = 0.25; lim.curve = curve;
+    gOut.connect(pre).connect(lim).connect(pctx.destination);
   }
   loadGuitar();
   return pctx.state !== 'running' ? pctx.resume() : null;
@@ -272,8 +284,8 @@ function addVoice(n, t0, len, vol) {
   const s = gReady.reduce((a, b) => Math.abs(b.pitch - m) < Math.abs(a.pitch - m) ? b : a);
   const src = pctx.createBufferSource(), g = pctx.createGain(), t1 = t0 + len, v = s.vol * vol;
   src.buffer = s.buf; src.playbackRate.value = Math.pow(2, (m - s.pitch) / 12);
-  g.gain.setValueAtTime(v, t0); g.gain.setValueAtTime(v, t1 - 0.3); g.gain.linearRampToValueAtTime(0, t1);
-  src.connect(g).connect(gOut); src.start(t0); src.stop(t1 + 0.02);
+  g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(v, t0 + 0.001); g.gain.setValueAtTime(v, t1 - 0.3); g.gain.linearRampToValueAtTime(0, t1);
+  src.connect(g).connect(gOut); src.start(t0, s.skip); src.stop(t1 + 0.02);
   voices.push({ n, t0, t1, src, g });
 }
 function damp(v) {                             // étouffe une note
@@ -293,7 +305,7 @@ function pluck(n, p, delay = 0, len = 1.8, vol = 1) {
   const go = () => {
     if (!gReady || pctx.state !== 'running') return;
     for (let i = voices.length - 1; i >= 0; i--) if (voices[i].n === n || i < voices.length - 13) damp(voices.splice(i, 1)[0]);
-    addVoice(n, pctx.currentTime + 0.005 + delay, len, vol);
+    addVoice(n, pctx.currentTime + delay, len, vol);
   };
   if (!waking && gReady) go();
   else {                                        // tout premier son : attendre, mais ne pas jouer trop tard
@@ -808,7 +820,7 @@ $('#btnRec').onclick = async () => {
 function harpTo(g, e) {
   const { yOf } = vScale(), y0 = g.y, y1 = e.clientY, top = plotBox().top - 40;
   if (y1 === y0) return;
-  const p = (px(e) - railRight()) / (W - railRight()), dt = Math.min(0.05, Math.max(0, e.timeStamp - g.ts) / 1000), hit = [];
+  const p = (px(e) - railRight()) / (W - railRight()), dt = Math.min(0.012, Math.max(0, e.timeStamp - g.ts) / 1000), hit = [];
   for (let n = 0; n <= 130; n++) {
     if (!inScale(n) || n === g.first) continue;
     const y = yOf(n);
@@ -833,6 +845,11 @@ function strike(p, len = 2.4, vol = 0.85) {
   p.n = n; p.at = performance.now();
   pluck(n, (p.x - appEl.getBoundingClientRect().left - railRight()) / (W - railRight()), 0, len, vol);
 }
+function hush(p) {                             // le geste n'était pas une note : l'étouffer
+  if (p.n === null) return;
+  for (let i = voices.length - 1; i >= 0; i--) if (voices[i].n === p.n) damp(voices.splice(i, 1)[0]);
+  strings.delete(p.n); p.n = null;
+}
 function startPinch() {
   const [p, q] = [...ptrs.values()];
   unfollow();
@@ -843,10 +860,7 @@ function chordMove(p, e) {
   if (two.length === 2 && !two[0].harp && !two[1].harp) {
     const [a, b] = two, dx = Math.abs(Math.abs(a.x - b.x) - Math.abs(a.sx - b.sx)), dy = Math.abs(a.y - a.sy) + Math.abs(b.y - b.sy);
     if (dx > 26 && dx > 1.5 * dy) {             // c'était un zoom : étouffer les deux notes
-      for (const f of two) {
-        for (let i = voices.length - 1; i >= 0; i--) if (voices[i].n === f.n) damp(voices.splice(i, 1)[0]);
-        strings.delete(f.n);
-      }
+      two.forEach(hush);
       startPinch(); return;
     }
   }
@@ -860,8 +874,8 @@ cv.addEventListener('pointerdown', e => {
   if (ptrs.size === 1) {
     if (selMode) { const t = timeAtX(px(e)); sel = { a: t, b: t }; gesture = { type: 'sel' }; }
     else gesture = { type: 'tap', x: e.clientX, y: e.clientY, ts: e.timeStamp, p };     // devient défilement ou harpe dès que le doigt bouge
-    // doigt posé sans bouger : la corde sonne sans attendre qu'on le lève
-    if (scale && gesture.type === 'tap' && e.pointerType === 'touch') { const g = gesture; setTimeout(() => { if (gesture === g) strike(p); }, 110); }
+    // au doigt, la corde sonne dès le contact ; si le geste devient un défilement, elle est étouffée
+    if (scale && gesture.type === 'tap' && e.pointerType === 'touch') strike(p);
   } else if (scale && gesture && ['tap', 'harp', 'chord'].includes(gesture.type)) {
     if (gesture.type === 'tap') strike(gesture.p);
     else if (gesture.type === 'harp') for (const q of ptrs.values()) if (q !== p) { q.harp = gesture; q.played = true; }
@@ -884,7 +898,7 @@ cv.addEventListener('pointermove', e => {
       const tol = e.pointerType === 'mouse' ? 7 : 12, first = p.played ? p.n : lineAt(gesture.y, tol);
       if (first !== null && !p.played) pluck(first, (px(e) - railRight()) / (W - railRight()), 0, 2.4, 0.6);
       gesture = { type: 'harp', y: gesture.y, ts: gesture.ts, first, tol }; document.body.classList.add('harp');
-    } else { unfollow(); gesture = { type: 'pan', x: e.clientX, end: viewEnd }; document.body.classList.add('panning'); }
+    } else { hush(p); unfollow(); gesture = { type: 'pan', x: e.clientX, end: viewEnd }; document.body.classList.add('panning'); }
   }
   if (gesture.type === 'harp') { harpTo(gesture, e); return; }
   if (gesture.type === 'sel') sel.b = timeAtX(px(e));
