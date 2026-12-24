@@ -775,31 +775,68 @@ function harpTo(g, e) {
 
 // pointeurs : glisser = parcourir (ou jouer de la harpe, en travers des lignes d'une gamme), pincer = zoomer, mode sélection = choisir un passage
 const ptrs = new Map(); let gesture = null;
+/* Accords (iPhone, iPad) : avec une gamme, chaque doigt pince sa corde, et peut glisser comme sur une harpe.
+   Deux doigts qui s'écartent ou se rapprochent à l'horizontale restent un zoom. */
+const TOUCH_TOL = 22;
+function strike(p, len = 2.4, vol = 0.85) {
+  if (p.played) return;
+  p.played = true;
+  const n = lineAt(p.sy, TOUCH_TOL);
+  if (n === null) return;
+  for (const q of ptrs.values()) if (q !== p && q.n === n && performance.now() - q.at < 80) return;   // deux doigts sur la même corde
+  p.n = n; p.at = performance.now();
+  pluck(n, (p.x - appEl.getBoundingClientRect().left - railRight()) / (W - railRight()), 0, len, vol);
+}
+function startPinch() {
+  const [p, q] = [...ptrs.values()];
+  unfollow();
+  gesture = { type: 'pinch', d: Math.hypot(p.x - q.x, p.y - q.y), span, mid: (p.x + q.x) / 2 - appEl.getBoundingClientRect().left, end: viewEnd };
+}
+function chordMove(p, e) {
+  const two = [...ptrs.values()];
+  if (two.length === 2 && !two[0].harp && !two[1].harp) {
+    const [a, b] = two, dx = Math.abs(Math.abs(a.x - b.x) - Math.abs(a.sx - b.sx)), dy = Math.abs(a.y - a.sy) + Math.abs(b.y - b.sy);
+    if (dx > 26 && dx > 1.5 * dy) {             // c'était un zoom : étouffer les deux notes
+      for (const f of two) {
+        for (let i = voices.length - 1; i >= 0; i--) if (voices[i].n === f.n) damp(voices.splice(i, 1)[0]);
+        strings.delete(f.n);
+      }
+      startPinch(); return;
+    }
+  }
+  if (!p.harp && Math.abs(e.clientY - p.sy) > 12 && Math.abs(e.clientY - p.sy) > Math.abs(e.clientX - p.sx)) p.harp = { y: p.sy, ts: p.ts, first: p.n, tol: 12 };
+  if (p.harp) harpTo(p.harp, e);
+}
 cv.addEventListener('pointerdown', e => {
   cv.setPointerCapture(e.pointerId);
-  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const p = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, ts: e.timeStamp, n: null, at: 0, played: false, harp: null };
+  ptrs.set(e.pointerId, p);
   if (ptrs.size === 1) {
     if (selMode) { const t = timeAtX(px(e)); sel = { a: t, b: t }; gesture = { type: 'sel' }; }
-    else gesture = { type: 'tap', x: e.clientX, y: e.clientY, ts: e.timeStamp };     // devient défilement ou harpe dès que le doigt bouge
-  } else if (ptrs.size === 2) {
-    const [p, q] = [...ptrs.values()];
-    unfollow();
-    gesture = { type: 'pinch', d: Math.hypot(p.x - q.x, p.y - q.y), span, mid: (p.x + q.x) / 2 - appEl.getBoundingClientRect().left, end: viewEnd };
-  }
+    else gesture = { type: 'tap', x: e.clientX, y: e.clientY, ts: e.timeStamp, p };     // devient défilement ou harpe dès que le doigt bouge
+    // doigt posé sans bouger : la corde sonne sans attendre qu'on le lève
+    if (scale && gesture.type === 'tap' && e.pointerType === 'touch') { const g = gesture; setTimeout(() => { if (gesture === g) strike(p); }, 110); }
+  } else if (scale && gesture && ['tap', 'harp', 'chord'].includes(gesture.type)) {
+    if (gesture.type === 'tap') strike(gesture.p);
+    else if (gesture.type === 'harp') for (const q of ptrs.values()) if (q !== p) { q.harp = gesture; q.played = true; }
+    if (gesture.type !== 'chord') gesture = { type: 'chord' };
+    strike(p);
+  } else if (ptrs.size === 2) startPinch();
 });
 cv.addEventListener('pointermove', e => {
   if (!ptrs.has(e.pointerId)) {                // survol à la souris : la main signale une ligne jouable
     if (e.pointerType === 'mouse') document.body.classList.toggle('online', !selMode && lineAt(e.clientY, 7) !== null);
     return;
   }
-  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const p = ptrs.get(e.pointerId); p.x = e.clientX; p.y = e.clientY;
   if (!gesture) return;
+  if (gesture.type === 'chord') { chordMove(p, e); return; }
   if (gesture.type === 'tap') {
     const dx = Math.abs(e.clientX - gesture.x), dy = Math.abs(e.clientY - gesture.y);
-    if (Math.hypot(dx, dy) < (e.pointerType === 'mouse' ? 5 : 9)) return;
+    if (Math.hypot(dx, dy) < (e.pointerType === 'mouse' ? 5 : scale ? 12 : 9)) return;
     if (scale && dy > dx) {                     // départ vertical : harpe jusqu'au relâchement
-      const tol = e.pointerType === 'mouse' ? 7 : 12, first = lineAt(gesture.y, tol);
-      if (first !== null) pluck(first, (px(e) - railRight()) / (W - railRight()), 0, 2.4, 0.6);
+      const tol = e.pointerType === 'mouse' ? 7 : 12, first = p.played ? p.n : lineAt(gesture.y, tol);
+      if (first !== null && !p.played) pluck(first, (px(e) - railRight()) / (W - railRight()), 0, 2.4, 0.6);
       gesture = { type: 'harp', y: gesture.y, ts: gesture.ts, first, tol }; document.body.classList.add('harp');
     } else { unfollow(); gesture = { type: 'pan', x: e.clientX, end: viewEnd }; document.body.classList.add('panning'); }
   }
@@ -818,7 +855,8 @@ cv.addEventListener('pointermove', e => {
 const endPtr = e => {
   ptrs.delete(e.pointerId);
   if (gesture && gesture.type === 'tap' && e.type === 'pointerup') {
-    const n = lineAt(gesture.y, e.pointerType === 'mouse' ? 7 : 16);
+    const touch = e.pointerType !== 'mouse', n = touch ? null : lineAt(gesture.y, 7);
+    if (touch) strike(gesture.p);
     if (n !== null) pluck(n, (px(e) - railRight()) / (W - railRight()));
   }
   document.body.classList.remove('panning', 'harp');
